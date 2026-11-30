@@ -24,6 +24,12 @@ public interface IInvocationContext
     /// </remarks>
     public bool CheckInvokable(CommandSpec command, out IConError? error)
     {
+        if (User is not null && Session is null)
+        {
+            error = new DisconnectedContextError();
+            return false;
+        }
+
         return Toolshed.CheckInvokable(command, Session, out error);
     }
 

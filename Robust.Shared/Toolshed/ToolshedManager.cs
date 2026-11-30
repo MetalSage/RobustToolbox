@@ -58,15 +58,13 @@ public sealed partial class ToolshedManager
         DebugTools.Assert(ctx.User == e.Session.UserId);
         if (e.NewStatus == SessionStatus.Disconnected)
         {
-            DebugTools.Assert(ctx.Session == e.Session);
             ctx.Shell = null;
         }
 
-        if (e.NewStatus == SessionStatus.InGame)
+        if (e.NewStatus is SessionStatus.Connected or SessionStatus.InGame)
         {
-            DebugTools.AssertNull(ctx.Session);
-            DebugTools.AssertNull(ctx.Shell);
-            ctx.Shell = new ConsoleShell(_conHost, e.Session, false);
+            if (ctx.Shell == null || ctx.Shell.Player != e.Session)
+                ctx.Shell = new ConsoleShell(_conHost, e.Session, false);
         }
     }
 
@@ -93,6 +91,10 @@ public sealed partial class ToolshedManager
         {
             var shell = new ConsoleShell(_conHost, session, false);
             _contexts[session.UserId] = ctx = new(shell);
+        }
+        else if (ctx.Shell == null || ctx.Shell.Player != session)
+        {
+            ctx.Shell = new ConsoleShell(_conHost, session, false);
         }
 
         ctx.ClearErrors();
@@ -124,6 +126,10 @@ public sealed partial class ToolshedManager
         {
             ourCtx = new OldShellInvocationContext(session);
             _contexts[idx] = ourCtx;
+        }
+        else
+        {
+            ourCtx.Shell = session;
         }
 
         ourCtx.ClearErrors();
@@ -167,6 +173,8 @@ public sealed partial class ToolshedManager
         var idx = shell.Player?.UserId ?? new NetUserId();
         if (!_contexts.TryGetValue(idx, out var ourCtx))
             ourCtx = _contexts[idx] = new OldShellInvocationContext(shell);
+        else
+            ourCtx.Shell = shell;
 
         return GetCompletions(ourCtx, command);
     }
