@@ -252,9 +252,19 @@ namespace Robust.Server.GameObjects
 
             var player = _playerManager.GetSessionByChannel(message.MsgChannel);
 
+            if (player.Status is SessionStatus.Connecting or SessionStatus.Disconnected)
+            {
+                return;
+            }
+
             if (message.Sequence != 0)
             {
-                if (_lastProcessedSequencesCmd[player] < message.Sequence)
+                if (!_lastProcessedSequencesCmd.TryGetValue(player, out var lastSeq))
+                {
+                    return;
+                }
+
+                if (lastSeq < message.Sequence)
                 {
                     _lastProcessedSequencesCmd[player] = message.Sequence;
                 }
