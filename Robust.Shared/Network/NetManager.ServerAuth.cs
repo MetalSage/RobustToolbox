@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Lidgren.Network;
 using Robust.Shared.AuthLib;
+using Robust.Shared.Configuration;
 using Robust.Shared.Log;
 using Robust.Shared.Network.Messages.Handshake;
 using Robust.Shared.Utility;
@@ -34,14 +35,67 @@ namespace Robust.Shared.Network
             _authLogger.Debug("Public key is {0}", Convert.ToBase64String(CryptoPublicKey));
         }
 
+        private void AddPendingHandshake(NetConnection connection)
+        {
+            if (_pendingHandshakeNodes.ContainsKey(connection))
+                return;
+
+            var node = _pendingHandshakes.AddLast(connection);
+            _pendingHandshakeNodes.Add(connection, node);
+
+            while (_pendingHandshakes.Count > MaxPendingServerHandshakes)
+            {
+                var oldest = _pendingHandshakes.First!.Value;
+                RemovePendingHandshake(oldest);
+                oldest.Disconnect("Handshake queue full", false);
+            }
+        }
+
+        private void RemovePendingHandshake(NetConnection connection)
+        {
+            if (_pendingHandshakeNodes.Remove(connection, out var node))
+                _pendingHandshakes.Remove(node);
+        }
+
+        private async Task<NetIncomingMessage?> AwaitDataWithTimeout(NetConnection connection, TimeSpan timeout)
+        {
+            var dataTask = AwaitData(connection);
+            var delayTask = Task.Delay(timeout);
+            var completed = await Task.WhenAny(dataTask, delayTask);
+            if (completed == dataTask)
+                return await dataTask;
+
+            if (dataTask.IsFaulted)
+                _ = dataTask.Exception;
+
+            if (_awaitingData.Remove(connection, out var awaitInfo))
+            {
+                awaitInfo.Item1.Dispose();
+                awaitInfo.Item2.TrySetCanceled();
+            }
+
+            connection.Disconnect("Handshake timed out", false);
+            return null;
+        }
+
         private async void HandleHandshake(NetPeerData peer, NetConnection connection)
         {
+            if (_channels.Count >= _config.GetEffectiveMaxConnections())
+            {
+                connection.Disconnect("Server full");
+                return;
+            }
+
+            AddPendingHandshake(connection);
+
             try
             {
                 _logger.Verbose($"{connection.RemoteEndPoint}: Starting handshake with peer ");
 
                 _logger.Verbose($"{connection.RemoteEndPoint}: Awaiting MsgLoginStart");
-                var incPacket = await AwaitData(connection);
+                var incPacket = await AwaitDataWithTimeout(connection, HandshakeLoginStartTimeout);
+                if (incPacket == null)
+                    return;
 
                 var msgLogin = new MsgLoginStart();
                 msgLogin.ReadFromBuffer(incPacket, _serializer);
@@ -97,7 +151,9 @@ namespace Robust.Shared.Network
                     _logger.Verbose(
                         $"{connection.RemoteEndPoint}: Awaiting MsgEncryptionResponse");
 
-                    incPacket = await AwaitData(connection);
+                    incPacket = await AwaitDataWithTimeout(connection, HandshakeAuthResponseTimeout);
+                    if (incPacket == null)
+                        return;
 
                     var msgEncResponse = new MsgEncryptionResponse();
                     msgEncResponse.ReadFromBuffer(incPacket, _serializer);
@@ -297,6 +353,12 @@ namespace Robust.Shared.Network
                     return;
                 }
 
+                if (_channels.Count >= _config.GetEffectiveMaxConnections())
+                {
+                    connection.Disconnect("Server full");
+                    return;
+                }
+
                 _logger.Verbose($"{connection.RemoteEndPoint}: Sending MsgLoginSuccess");
 
                 var msg = peer.Peer.CreateMessage();
@@ -323,13 +385,17 @@ namespace Robust.Shared.Network
             }
             catch (ClientDisconnectedException)
             {
-                _logger.Info($"Peer {NetUtility.ToHexString(connection.RemoteUniqueIdentifier)} disconnected while handshake was in-progress.");
+                _logger.Debug($"Peer {NetUtility.ToHexString(connection.RemoteUniqueIdentifier)} disconnected while handshake was in-progress.");
             }
             catch (Exception e)
             {
                 connection.Disconnect("Unknown server error occured during handshake.");
                 _logger.Error("Exception during handshake with peer {0}:\n{1}",
                     NetUtility.ToHexString(connection.RemoteUniqueIdentifier), e);
+            }
+            finally
+            {
+                RemovePendingHandshake(connection);
             }
         }
 

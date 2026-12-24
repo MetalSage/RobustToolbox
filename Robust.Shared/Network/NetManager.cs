@@ -144,6 +144,13 @@ namespace Robust.Shared.Network
 
         private readonly HashSet<NetUserId> _awaitingDisconnectToConnect = new HashSet<NetUserId>();
 
+        private const int MaxPendingServerHandshakes = 512;
+        private static readonly TimeSpan HandshakeLoginStartTimeout = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan HandshakeAuthResponseTimeout = TimeSpan.FromSeconds(10);
+
+        private readonly LinkedList<NetConnection> _pendingHandshakes = new();
+        private readonly Dictionary<NetConnection, LinkedListNode<NetConnection>> _pendingHandshakeNodes = new();
+
         private ISawmill _logger = default!;
         private ISawmill _loggerPacket = default!;
         private ISawmill _authLogger = default!;
@@ -564,6 +571,8 @@ namespace Robust.Shared.Network
             }
 
             _netPeers.Clear();
+            _pendingHandshakes.Clear();
+            _pendingHandshakeNodes.Clear();
 
             // Clear cached message functions.
             Array.Clear(_netMsgIndices, 0, _netMsgIndices.Length);
@@ -804,7 +813,7 @@ namespace Robust.Shared.Network
             if (IsServer)
             {
                 netConfig.SetMessageTypeEnabled(NetIncomingMessageType.ConnectionApproval, true);
-                netConfig.MaximumConnections = _config.GetEffectiveMaxConnections();
+                netConfig.MaximumConnections = _config.GetEffectiveMaxConnections() + MaxPendingServerHandshakes * 2;
             }
             else
             {
@@ -934,6 +943,8 @@ namespace Robust.Shared.Network
                     break;
 
                 case NetConnectionStatus.Disconnected:
+                    RemovePendingHandshake(sender);
+
                     if (_awaitingData.TryGetValue(sender, out var awaitInfo))
                     {
                         awaitInfo.Item1.Dispose();
