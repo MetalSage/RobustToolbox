@@ -92,6 +92,13 @@ internal sealed class NetBitArraySerializer : IDynamicTypeSerializer
         serializer.DeserializeDirect<int[]>(stream, out var array); // m_array
         serializer.DeserializeDirect<int>(stream, out var length); // m_length
 
+        if (array == null)
+            throw new InvalidOperationException("BitArray backing array cannot be null.");
+
+        if (length < 0 || (((long) length + 31) >> 5) > array.Length)
+            throw new InvalidOperationException(
+                $"BitArray length {length} is out of range for backing array of length {array.Length}.");
+
         value = new BitArray(array)
         {
             Length = length
