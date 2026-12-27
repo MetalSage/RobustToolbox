@@ -23,7 +23,7 @@ public abstract partial class EntityManager
     /// <summary>
     /// Archetypes by index. Index 0 is the empty archetype.
     /// </summary>
-    private readonly JaggedArray<Archetype> _archetypes = new(ArchetypeBucketSize, ArchetypeBucketSize);
+    private JaggedArray<Archetype> _archetypes = new(ArchetypeBucketSize, ArchetypeBucketSize);
 
     internal int ArchetypeCount { get; private set; }
 
@@ -132,5 +132,13 @@ public abstract partial class EntityManager
         _archetypes[index] = new Archetype(mask);
         _archetypeLookup.Add(mask, index);
         return index;
+    }
+
+    internal void ResetArchetypes()
+    {
+        _archetypes = new JaggedArray<Archetype>(ArchetypeBucketSize, ArchetypeBucketSize);
+        _archetypeLookup.Clear();
+        _archetypeLookup.TrimExcess();
+        ArchetypeCount = 0;
     }
 }
